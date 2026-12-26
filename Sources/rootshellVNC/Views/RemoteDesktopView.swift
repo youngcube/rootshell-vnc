@@ -523,10 +523,24 @@ public struct RemoteDesktopView: View {
             if new.commands != old.commands, let desktopControls {
                 for command in desktopControls.takePendingCommands(
                     newest: new.commands &- old.commands) {
-                    keyboardCapture.noteExternalInput()
                     switch command {
-                    case .shortcut(let shortcut): keyboardHandler.handleMenuShortcut(shortcut)
-                    case .command(let command): keyboardHandler.handleRemoteCommand(command)
+                    case .shortcut(let shortcut):
+                        keyboardCapture.noteExternalInput()
+                        keyboardHandler.handleMenuShortcut(shortcut)
+                    case .command(let command):
+                        keyboardCapture.noteExternalInput()
+                        keyboardHandler.handleRemoteCommand(command)
+                    case .key(let keysym):
+                        keyboardCapture.noteExternalInput()
+                        keyboardHandler.handleKeysymTap(keysym, supplementalModifiers: [])
+                    case .fitScreen:
+                        viewport.reset()
+                    case .pointerClick(let button):
+                        #if canImport(UIKit)
+                        trackpadDragLock.inputView?.clickAtPointer(button)
+                        #else
+                        _ = button
+                        #endif
                     }
                 }
             }
@@ -631,7 +645,8 @@ public struct RemoteDesktopView: View {
             remoteCursor: session.remoteCursor,
             remoteCursorPresence: session.remoteCursorPresence,
             fileTransfers: session.fileTransfers,
-            trackpadDragLock: trackpadDragLock)
+            trackpadDragLock: trackpadDragLock,
+            onPointerModeChange: { pointerMode = $0 })
             .frame(width: viewSize.width, height: viewSize.height)
             .contentShape(Rectangle())
         #else

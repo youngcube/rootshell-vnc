@@ -39,6 +39,21 @@ final class VNCDesktopControlsTests: XCTestCase {
         XCTAssertEqual(controls.pointerMode, .direct)
     }
 
+    func testToolbarActionsKeepClickAndKeyTapsInOrder() {
+        let controls = VNCDesktopControls()
+        controls.fitScreen()
+        controls.clickPointer(.right)
+        controls.tapKey(KeyboardInputHandler.keysymUp)
+        controls.tapKey(KeyboardInputHandler.keysymUp)
+
+        XCTAssertEqual(controls.commandRequests, 4)
+        XCTAssertEqual(controls.takePendingCommands(newest: 4), [
+            .fitScreen, .pointerClick(.right),
+            .key(KeyboardInputHandler.keysymUp), .key(KeyboardInputHandler.keysymUp),
+        ])
+        XCTAssertTrue(controls.takePendingCommands(newest: 4).isEmpty)
+    }
+
     /// Every item the host menu shows sends the keys its title names: the
     /// menu's platform is the keyboard handler's, also after the session
     /// learns that the server is a Mac.

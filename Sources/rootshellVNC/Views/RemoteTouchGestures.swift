@@ -42,6 +42,13 @@ enum RemoteSwipeDirection: Equatable, Sendable {
 /// Touch gesture options a host app can change: the hold delay, the
 /// three-finger swipe mappings, and the held-button label.
 public struct RemoteTouchGestureConfiguration: Equatable, Sendable {
+    public enum Profile: Equatable, Sendable {
+        case standard
+        /// Direct drag and long-press right-click, two-finger mode switch and
+        /// scrolling, and three-finger panning of a zoomed desktop.
+        case desktop
+    }
+
     public static let defaultHoldDuration: TimeInterval = 0.3
     public static let holdDurationRange: ClosedRange<TimeInterval> = 0.15...1.0
 
@@ -53,6 +60,7 @@ public struct RemoteTouchGestureConfiguration: Equatable, Sendable {
     public var swipeRight: RemoteSwipeAction
     /// Labels the button a touch hold is pressing while it is down.
     public var showsButtonIndicator: Bool
+    public var profile: Profile
 
     /// Swipe defaults follow a Mac trackpad, where content follows the
     /// fingers: swiping left moves to the Space on the right.
@@ -62,7 +70,8 @@ public struct RemoteTouchGestureConfiguration: Equatable, Sendable {
         swipeDown: RemoteSwipeAction = .applicationWindows,
         swipeLeft: RemoteSwipeAction = .moveRightASpace,
         swipeRight: RemoteSwipeAction = .moveLeftASpace,
-        showsButtonIndicator: Bool = true
+        showsButtonIndicator: Bool = true,
+        profile: Profile = .standard
     ) {
         self.holdDuration = holdDuration
         self.swipeUp = swipeUp
@@ -70,6 +79,7 @@ public struct RemoteTouchGestureConfiguration: Equatable, Sendable {
         self.swipeLeft = swipeLeft
         self.swipeRight = swipeRight
         self.showsButtonIndicator = showsButtonIndicator
+        self.profile = profile
     }
 
     public static let standard = Self()

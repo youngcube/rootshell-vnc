@@ -45,6 +45,15 @@ public final class VNCDesktopControls {
         pointerModeRequests &+= 1
     }
 
+    /// Resets zoom and panning to show the whole desktop.
+    public func fitScreen() { send(.fitScreen) }
+
+    /// Clicks at the current pointer position in a UIKit viewer.
+    public func clickPointer(_ button: RemotePointerButton) { send(.pointerClick(button)) }
+
+    /// Sends one complete key tap, such as an arrow or Escape.
+    public func tapKey(_ keysym: UInt32) { send(.key(keysym)) }
+
     /// The view calls this with the keyboard handler that sends the commands, so the menu shows its platform.
     func follow(_ keyboardHandler: KeyboardInputHandler) {
         let platform = keyboardHandler.commandPlatform

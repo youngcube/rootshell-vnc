@@ -12,6 +12,9 @@ import SwiftUI
 enum VNCDesktopCommand: Equatable {
     case shortcut(RemoteMenuShortcut)
     case command(RemoteCommand)
+    case fitScreen
+    case pointerClick(RemotePointerButton)
+    case key(UInt32)
 }
 
 /// The same Commands menu as the HUD (Editing, Apps and Windows, Documents and Tabs, Special Keys, Mac Specific,

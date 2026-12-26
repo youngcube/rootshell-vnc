@@ -45,6 +45,7 @@ struct RemoteInteractionView: UIViewRepresentable {
     /// Accepts file drops as uploads when set.
     var fileTransfers: VNCFileTransferController? = nil
     var trackpadDragLock: TrackpadDragLock? = nil
+    var onPointerModeChange: ((RemotePointerMode) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -62,6 +63,9 @@ struct RemoteInteractionView: UIViewRepresentable {
             trackpadDragLock: trackpadDragLock)
         view.onViewportChange = { [weak coordinator = context.coordinator] state in
             coordinator?.parent.viewport = state
+        }
+        view.onPointerModeChange = { [weak coordinator = context.coordinator] mode in
+            coordinator?.parent.onPointerModeChange?(mode)
         }
         view.onKeyboardActiveChange = { [weak coordinator = context.coordinator] active in
             coordinator?.parent.keyboardActive = active
@@ -131,6 +135,7 @@ private final class RemoteInputObserver {
 final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
     UIPointerInteractionDelegate {
     var onViewportChange: ((RemoteViewportState) -> Void)?
+    var onPointerModeChange: ((RemotePointerMode) -> Void)?
     var onKeyboardActiveChange: ((Bool) -> Void)?
     var onHardwareKeyboardAttachedChange: ((Bool) -> Void)?
     var fileTransfers: VNCFileTransferController? {
@@ -382,12 +387,10 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
     private lazy var trackpadTapRecognizer = UITapGestureRecognizer(
         target: self,
         action: #selector(handleTrackpadTap(_:)))
-    /// Two-finger scrolling for `.trackpad`, where one finger already means
-    /// cursor motion. It replaces the two-finger viewport pan rather than
-    /// joining it, so the finger count keeps its single meaning.
-    private lazy var trackpadScrollRecognizer = UIPanGestureRecognizer(
+    /// Two-finger scrolling in Trackpad and in both modes of the desktop profile.
+    private lazy var twoFingerScrollRecognizer = UIPanGestureRecognizer(
         target: self,
-        action: #selector(handleTrackpadScroll(_:)))
+        action: #selector(handleTwoFingerScroll(_:)))
     /// Three-finger tap middle-clicks where a two-finger tap would right-click.
     private lazy var middleTapRecognizer = UITapGestureRecognizer(
         target: self,
@@ -3267,8 +3270,6 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
         pinchRecognizer.allowedTouchTypes = directTouchTypes
         pinchRecognizer.delegate = self
 
-        viewportPanRecognizer.minimumNumberOfTouches = 2
-        viewportPanRecognizer.maximumNumberOfTouches = 2
         viewportPanRecognizer.allowedTouchTypes = directTouchTypes
         viewportPanRecognizer.delegate = self
 
@@ -3305,10 +3306,10 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
         trackpadTapRecognizer.allowedTouchTypes = directTouchTypes
         trackpadTapRecognizer.delegate = self
 
-        trackpadScrollRecognizer.minimumNumberOfTouches = 2
-        trackpadScrollRecognizer.maximumNumberOfTouches = 2
-        trackpadScrollRecognizer.allowedTouchTypes = directTouchTypes
-        trackpadScrollRecognizer.delegate = self
+        twoFingerScrollRecognizer.minimumNumberOfTouches = 2
+        twoFingerScrollRecognizer.maximumNumberOfTouches = 2
+        twoFingerScrollRecognizer.allowedTouchTypes = directTouchTypes
+        twoFingerScrollRecognizer.delegate = self
 
         middleTapRecognizer.numberOfTouchesRequired = 3
         middleTapRecognizer.allowedTouchTypes = directTouchTypes
@@ -3339,7 +3340,7 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
             doubleTapRecognizer,
             rightTapRecognizer,
             trackpadTapRecognizer,
-            trackpadScrollRecognizer,
+            twoFingerScrollRecognizer,
             middleTapRecognizer,
             twoFingerHoldRecognizer,
             threeFingerHoldRecognizer,
@@ -3349,7 +3350,6 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
             recognizer.cancelsTouchesInView = false
             addGestureRecognizer(recognizer)
         }
-        updateRecognizerEnablement()
         applyTouchGestureConfiguration()
     }
 
@@ -3358,7 +3358,8 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
         directTouchRecognizer.holdDuration = holdDuration
         twoFingerHoldRecognizer.holdDuration = holdDuration
         threeFingerHoldRecognizer.holdDuration = holdDuration
-        threeFingerSwipeRecognizer.isEnabled = touchGestures.hasSwipeActions
+        threeFingerSwipeRecognizer.isEnabled = touchGestures.profile == .standard && touchGestures.hasSwipeActions
+        updateRecognizerEnablement()
         if !touchGestures.showsButtonIndicator {
             buttonIndicator.hide()
         }
@@ -3372,11 +3373,25 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
     /// nothing about how the mouse does.
     private func updateRecognizerEnablement() {
         let usesTrackpad = pointerMode == .trackpad
+        let usesDesktopGestures = touchGestures.profile == .desktop
         let clickTypes = usesTrackpad ? Self.pointerTypes : Self.allPointerTypes
         tapRecognizer.allowedTouchTypes = clickTypes
-        doubleTapRecognizer.allowedTouchTypes = clickTypes
+        // Send touch taps immediately in the desktop profile. The remote Mac
+        // can recognize two consecutive clicks as a double-click.
+        doubleTapRecognizer.allowedTouchTypes = usesDesktopGestures ? Self.pointerTypes : clickTypes
         trackpadTapRecognizer.isEnabled = usesTrackpad
-        trackpadScrollRecognizer.isEnabled = usesTrackpad
+        twoFingerScrollRecognizer.isEnabled = usesTrackpad || usesDesktopGestures
+        twoFingerHoldRecognizer.isEnabled = !usesDesktopGestures
+        threeFingerHoldRecognizer.isEnabled = !usesDesktopGestures
+        middleTapRecognizer.isEnabled = !usesDesktopGestures
+        directTouchRecognizer.dragsImmediately = usesDesktopGestures && !usesTrackpad
+        let panFingers = usesDesktopGestures ? 3 : 2
+        if viewportPanRecognizer.minimumNumberOfTouches != panFingers {
+            // Keep the minimum within the maximum while changing the finger count.
+            viewportPanRecognizer.minimumNumberOfTouches = 2
+            viewportPanRecognizer.maximumNumberOfTouches = panFingers
+            viewportPanRecognizer.minimumNumberOfTouches = panFingers
+        }
     }
 
     /// Trackpad pinches arrive as transform events, where resetting
@@ -3575,6 +3590,11 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
     }
 
     @objc private func handleRightTap(_ recognizer: UITapGestureRecognizer) {
+        if touchGestures.profile == .desktop, let onPointerModeChange {
+            guard recognizer.state == .ended else { return }
+            onPointerModeChange(pointerMode == .direct ? .trackpad : .direct)
+            return
+        }
         handleMultiFingerTap(recognizer, button: .right)
     }
 
@@ -3620,6 +3640,9 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
             return
         }
         switch (mode, recognizer.state) {
+        case (.rightClick, .began):
+            guard let point = framebufferPoint(for: recognizer.currentLocation) else { return }
+            clickWithPointerModifiers { touchHandler.handleRightClick(x: point.x, y: point.y) }
         case (.scroll, .began):
             if momentumScrollPhaseActive {
                 endMomentumScrollPhase()
@@ -3663,9 +3686,13 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
             guard activeScrollRecognizer === recognizer else { return }
             cancelScrollInteraction()
         case (.drag, .began):
-            guard let point = framebufferPoint(
-                for: recognizer.currentLocation) else { return }
-            beginTouchHoldDrag(.left, at: point, anchor: recognizer.currentLocation)
+            let start = recognizer.dragsImmediately ? recognizer.startLocation : recognizer.currentLocation
+            guard let point = framebufferPoint(for: start) else { return }
+            beginTouchHoldDrag(.left, at: point, anchor: start)
+            if start != recognizer.currentLocation,
+               let current = framebufferPoint(for: recognizer.currentLocation) {
+                continueTouchHoldDrag(at: current, anchor: recognizer.currentLocation)
+            }
         case (.drag, .changed):
             guard touchHoldDragActive,
                   let point = framebufferPoint(
@@ -3762,11 +3789,8 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
         }
     }
 
-    /// Two-finger scrolling in `.trackpad`, driving the same precise pipeline
-    /// as the one-finger direct scroll it stands in for. Only the anchor
-    /// differs: the samples are addressed to the virtual cursor rather than to
-    /// the fingers doing the scrolling.
-    @objc private func handleTrackpadScroll(_ recognizer: UIPanGestureRecognizer) {
+    /// Two-finger scrolling at the cursor in Trackpad or at the fingers in Touch.
+    @objc private func handleTwoFingerScroll(_ recognizer: UIPanGestureRecognizer) {
         guard trackpadDragLock?.isHeld != true else { return }
         stopEdgeScrolling()
         switch recognizer.state {
@@ -3785,11 +3809,11 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
             releaseVelocityEstimator.record(position: translation, at: now)
             previousScrollTranslation = translation
             previousScrollTimestamp = now
+            let cursor = pointerMode == .trackpad ? trackpadCursorViewPoint() : nil
             beginScrollInteractionIfNeeded(
-                at: trackpadCursorViewPoint()
-                    ?? CGPoint(x: bounds.midX, y: bounds.midY),
+                at: cursor ?? recognizer.location(in: self),
                 initialTranslation: translation,
-                overridingScrollPoint: trackpadWirePoint())
+                overridingScrollPoint: pointerMode == .trackpad ? trackpadWirePoint() : nil)
         case .changed:
             guard activeScrollRecognizer === recognizer else { return }
             let translation = recognizer.translation(in: self)
@@ -4061,6 +4085,16 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
         dragLockModifierOwner = beginPointerModifiers()
         trackpadDragLock.engage()
         touchHandler.handleMove(x: point.x, y: point.y)
+    }
+
+    func clickAtPointer(_ button: RemotePointerButton) {
+        guard window != nil, !pointerDragActive, !touchHoldDragActive, !uploadDragActive,
+              trackpadDragLock?.isHeld != true, physicalButtonPress == nil else { return }
+        let point = pointerMode == .trackpad ? trackpadWirePoint() :
+            lastKnownFramebufferPoint ?? framebufferPoint(for: CGPoint(x: bounds.midX, y: bounds.midY))
+        guard let point else { return }
+        catchMomentumFlingIfActive()
+        clickWithPointerModifiers { touchHandler.handleClick(button, x: point.x, y: point.y) }
     }
 
     /// Brings the locked button up. `handingOff` is for input that presses
@@ -4770,11 +4804,9 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
            !gestureRecognizer.buttonMask.isEmpty {
             return gestureRecognizer.buttonMask.contains(.primary)
         }
-        // Two fingers scroll in trackpad mode, so they cannot also drag the
-        // viewport; the cursor pulls the desktop along instead.
-        if gestureRecognizer === viewportPanRecognizer,
-           pointerMode == .trackpad {
-            return false
+        if gestureRecognizer === viewportPanRecognizer {
+            if touchGestures.profile == .desktop { return !viewport.isIdentity }
+            if pointerMode == .trackpad || gestureRecognizer.numberOfTouches > 2 { return false }
         }
         // Fingers that stopped a fling never hold a button. Failing here,
         // before recognition, leaves them free to scroll or pan on.
@@ -4788,10 +4820,8 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
            pointerDragActive || touchHoldDragActive || physicalButtonPress != nil {
             return false
         }
-        // A third finger belongs to the middle-button and swipe gestures.
-        if gestureRecognizer === pinchRecognizer
-            || gestureRecognizer === viewportPanRecognizer
-            || gestureRecognizer === trackpadScrollRecognizer,
+        // A third finger is reserved for the profile's three-finger gestures.
+        if gestureRecognizer === pinchRecognizer || gestureRecognizer === twoFingerScrollRecognizer,
            gestureRecognizer.numberOfTouches > 2 {
             return false
         }
@@ -4819,7 +4849,7 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
             || recognizer === doubleTapRecognizer
             || recognizer === rightTapRecognizer
             || recognizer === trackpadTapRecognizer
-            || recognizer === trackpadScrollRecognizer
+            || recognizer === twoFingerScrollRecognizer
             || recognizer === middleTapRecognizer
             || recognizer === twoFingerHoldRecognizer
             || recognizer === threeFingerHoldRecognizer
@@ -4916,15 +4946,15 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
     }
 }
 
-/// Resolves a one-finger direct touch exactly once. Motion wins immediately
-/// and becomes a scroll; a stationary hold becomes a remote mouse drag. Using
-/// one recognizer avoids the timing races that occur when a pan and long press
-/// compete for the same touch sequence.
+/// Resolves a one-finger touch once, before the drag and hold can compete.
+/// In desktop Touch mode motion starts a drag and a stationary hold right-clicks.
+/// Otherwise motion scrolls or moves the cursor and a hold starts a drag.
 @MainActor
 final class DirectTouchGestureRecognizer: UIGestureRecognizer {
     enum Mode {
         case scroll
         case drag
+        case rightClick
     }
 
     private(set) var mode: Mode?
@@ -4937,8 +4967,10 @@ final class DirectTouchGestureRecognizer: UIGestureRecognizer {
 
     private let movementSlop: CGFloat = 6
     var holdDuration = RemoteTouchGestureConfiguration.defaultHoldDuration
+    var dragsImmediately = false
     private var trackedTouch: UITouch?
-    private var startLocation = CGPoint(x: 0, y: 0)
+    private(set) var startLocation = CGPoint(x: 0, y: 0)
+    private var capturedByFling = false
     private var holdTimer: Timer?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -4956,7 +4988,7 @@ final class DirectTouchGestureRecognizer: UIGestureRecognizer {
         currentLocation = touch.location(in: view)
         startLocation = currentLocation
         translation = CGPoint(x: 0, y: 0)
-        let capturedByFling = onTouchDown?(currentLocation) ?? false
+        capturedByFling = onTouchDown?(currentLocation) ?? false
         if !capturedByFling {
             scheduleHoldTimer()
         }
@@ -4970,7 +5002,7 @@ final class DirectTouchGestureRecognizer: UIGestureRecognizer {
         if mode == nil {
             guard hypot(translation.x, translation.y) >= movementSlop else { return }
             invalidateHoldTimer()
-            mode = .scroll
+            mode = dragsImmediately && !capturedByFling ? .drag : .scroll
             state = .began
         } else {
             state = .changed
@@ -4996,6 +5028,7 @@ final class DirectTouchGestureRecognizer: UIGestureRecognizer {
         invalidateHoldTimer()
         mode = nil
         trackedTouch = nil
+        capturedByFling = false
         currentLocation = CGPoint(x: 0, y: 0)
         startLocation = CGPoint(x: 0, y: 0)
         translation = CGPoint(x: 0, y: 0)
@@ -5041,7 +5074,7 @@ final class DirectTouchGestureRecognizer: UIGestureRecognizer {
     @objc private func commitHold() {
         holdTimer = nil
         guard state == .possible, trackedTouch != nil else { return }
-        mode = .drag
+        mode = dragsImmediately ? .rightClick : .drag
         state = .began
     }
 }

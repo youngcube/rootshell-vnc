@@ -236,7 +236,8 @@ public struct RemoteScreenView: View {
                             toggleFullScreen: toggleFullScreen,
                             disconnect: disconnect,
                             remoteCursor: nil,
-                            remoteCursorPresence: .undescribed)
+                            remoteCursorPresence: .undescribed,
+                            onPointerModeChange: { pointerMode = $0 })
                             .frame(width: contentSize.width, height: contentSize.height)
                             .contentShape(Rectangle())
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
