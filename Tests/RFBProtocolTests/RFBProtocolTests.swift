@@ -1600,6 +1600,36 @@ final class ConnectionStateMachineTests: XCTestCase {
         }
     }
 
+    func testAppleAccountSelectsAppleAuthentication() {
+        for (offered, expected) in [
+            ([SecurityType.apple30, .macAuthentication, .appleSRP], SecurityType.macAuthentication),
+            ([SecurityType.apple30, .vncAuthentication], SecurityType.apple30),
+            ([SecurityType.appleSRP, .none], SecurityType.appleSRP),
+        ] {
+            var sm = ConnectionStateMachine(securityPolicy: .appleAccount, hasUsername: true)
+            _ = sm.handle(event: .connected)
+            _ = sm.handle(event: .receivedProtocolVersion(.apple))
+            _ = sm.handle(event: .receivedSecurityTypes(offered))
+            XCTAssertEqual(sm.selectedSecurityType, expected)
+        }
+    }
+
+    func testAppleAccountRejectsGenericVNCAuthentication() {
+        for (version, offered) in [
+            (ProtocolVersion.apple, [SecurityType.vncAuthentication, .none]),
+            (ProtocolVersion.v3_8, [SecurityType.macAuthentication, .none]),
+        ] {
+            var sm = ConnectionStateMachine(securityPolicy: .appleAccount, hasUsername: true)
+            _ = sm.handle(event: .connected)
+            _ = sm.handle(event: .receivedProtocolVersion(version))
+            _ = sm.handle(event: .receivedSecurityTypes(offered))
+            XCTAssertNil(sm.selectedSecurityType)
+            guard case .failed(.authenticationFailed) = sm.state else {
+                return XCTFail("Expected Apple account policy to reject non-Apple authentication")
+            }
+        }
+    }
+
     func testRequireEncryptionRejectsUnencryptedRFB33ServerSelection() {
         for selected in [SecurityType.none, .vncAuthentication] {
             var sm = ConnectionStateMachine(securityPolicy: .requireEncryption)

@@ -44,6 +44,7 @@ public actor TCPConnection: RFBConnection {
 
     private let host: String
     private let port: UInt16
+    private let localEndpoint: NWEndpoint?
     private let log = VNCLogger(category: "TCPConnection")
     private var channel: Channel?
     private var inboundHandler: InboundByteStreamHandler?
@@ -125,12 +126,13 @@ public actor TCPConnection: RFBConnection {
         }
     }
 
-    public init(host: String, port: UInt16) {
+    public init(host: String, port: UInt16, localEndpoint: NWEndpoint? = nil) {
         self.init(
             host: host, port: port,
             maxDialAttempts: 3,
             dialRetryBackoffNanos: 1_000_000_000,
-            connectTimeoutSeconds: 10)
+            connectTimeoutSeconds: 10,
+            localEndpoint: localEndpoint)
     }
 
     init(
@@ -140,12 +142,14 @@ public actor TCPConnection: RFBConnection {
         dialRetryBackoffNanos: UInt64,
         connectTimeoutSeconds: Int,
         keepalive: KeepaliveSettings = KeepaliveSettings(),
+        localEndpoint: NWEndpoint? = nil,
         socksProxyResolver: @escaping @Sendable (String, UInt16) -> SOCKS5ProxyEndpoint? = {
             SystemSOCKSProxy.endpoint(forHost: $0, port: $1)
         }
     ) {
         self.host = host
         self.port = port
+        self.localEndpoint = localEndpoint
         self.maxDialAttempts = max(1, maxDialAttempts)
         self.dialRetryBackoffNanos = dialRetryBackoffNanos
         self.connectTimeoutSeconds = max(1, connectTimeoutSeconds)
@@ -192,7 +196,7 @@ public actor TCPConnection: RFBConnection {
     }
 
     private func dialOnce() async throws {
-        guard let proxy = socksProxyResolver(host, port) else {
+        guard localEndpoint == nil, let proxy = socksProxyResolver(host, port) else {
             return try await dial(through: nil)
         }
         do {
@@ -230,9 +234,10 @@ public actor TCPConnection: RFBConnection {
             // a paused renderer also stops draining the kernel socket.
             .channelOption(ChannelOptions.autoRead, value: false)
             .channelOption(NIOTSChannelOptions.allowLocalEndpointReuse, value: true)
-            .configureNWParameters { [bypassesSystemProxy = proxy != nil] parameters in
+            .configureNWParameters { [isLocal = localEndpoint != nil] parameters in
                 parameters.serviceClass = .responsiveData
-                if bypassesSystemProxy { parameters.preferNoProxies = true }
+                if isLocal || proxy != nil { parameters.preferNoProxies = true }
+                if isLocal { parameters.prohibitedInterfaceTypes = [.cellular] }
             }
             .channelInitializer { channel in
                 channel.pipeline.addHandler(handler)
@@ -242,14 +247,23 @@ public actor TCPConnection: RFBConnection {
         log.info("Connecting to \(host):\(port)\(route)")
         let connectedChannel: Channel
         do {
-            connectedChannel = try await bootstrap
-                .connect(host: proxy?.host ?? host, port: Int(proxy?.port ?? port))
-                .get()
+            if let localEndpoint {
+                connectedChannel = try await bootstrap.connect(endpoint: localEndpoint).get()
+            } else {
+                connectedChannel = try await bootstrap
+                    .connect(host: proxy?.host ?? host, port: Int(proxy?.port ?? port)).get()
+            }
         } catch {
             let protocolError = VNCProtocolError.ioError(
                 "Connection failed: \(error.localizedDescription)")
             handler.finish(throwing: protocolError)
             throw protocolError
+        }
+        guard !isClosing, !Task.isCancelled else {
+            handler.stopReportingDisconnect()
+            try? await connectedChannel.close().get()
+            handler.finish()
+            throw VNCProtocolError.connectionClosed
         }
         channel = connectedChannel
         inboundHandler = handler

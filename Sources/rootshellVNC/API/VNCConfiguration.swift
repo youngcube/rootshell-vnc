@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import RFBProtocol
 import RFBTransport
 
@@ -25,6 +26,12 @@ public struct VNCConfiguration: Sendable {
     public typealias CertificateValidationRequest = VNCCertificateValidationRequest
     public typealias CertificateValidationResult = VNCCertificateValidationResult
     public typealias CertificateValidationHandler = VNCCertificateValidationHandler
+
+    /// Connect directly to a Network.framework host or Bonjour service over a
+    /// non-cellular interface. Service addresses are resolved at dial time.
+    public static func localTransport(to endpoint: NWEndpoint) -> VNCTransportProvider {
+        { host, port in TCPConnection(host: host, port: port, localEndpoint: endpoint) }
+    }
 
     /// Security negotiation policy. Automatic is the zero-configuration
     /// default and adapts to Apple and conventional RFB servers.
@@ -306,6 +313,9 @@ public struct VNCConfiguration: Sendable {
     /// offer to type the saved connection password. The user must still
     /// confirm the existing password-send dialog before any input is sent.
     public var promptForLoginPasswordAtLoginWindow: Bool
+
+    /// Whether the host permits forwarding the connection password as keystrokes.
+    public var allowsLoginPasswordForwarding = true
 
     /// Who draws the remote pointer. Changing this changes which encodings the
     /// session advertises, so it takes effect only on a new connection.

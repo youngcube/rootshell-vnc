@@ -1704,7 +1704,11 @@ public final class VNCSession {
     /// Cancels all active tasks, closes the transport, and resets the session
     /// state. Safe to call even when not connected.
     public func disconnect() {
-        guard connectionState != .idle && connectionState != .disconnected else { return }
+        guard connectionState != .idle else { return }
+        if connectionState == .disconnected {
+            activeCredentials = nil
+            return
+        }
 
         intentionallyDisconnected = true
         reconnectTask?.cancel()
@@ -1916,7 +1920,8 @@ public final class VNCSession {
     /// Whether the active connection has a password available for the remote
     /// login window. The password itself is intentionally never exposed.
     public var canSendLoginPassword: Bool {
-        connectionState.isConnected && !(activeCredentials?.password.isEmpty ?? true)
+        configuration.allowsLoginPasswordForwarding
+            && connectionState.isConnected && !(activeCredentials?.password.isEmpty ?? true)
     }
 
     /// Consume a pending Apple Login Window password prompt.

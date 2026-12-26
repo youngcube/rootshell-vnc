@@ -72,6 +72,8 @@ public enum SecurityType: Sendable, Equatable, Hashable {
 /// server's only supported authenticated option.
 public enum VNCSecurityPolicy: String, Sendable, Equatable, Hashable, CaseIterable {
     case automatic
+    /// Require an Apple Screen Sharing account. Do not fall back to generic VNC authentication.
+    case appleAccount
     case requireEncryption
     case none
     case vncAuthentication

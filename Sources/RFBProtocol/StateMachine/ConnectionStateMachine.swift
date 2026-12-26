@@ -274,6 +274,9 @@ public struct ConnectionStateMachine: Sendable {
         if securityPolicy == .requireEncryption {
             return types.contains(.vencrypt) ? .vencrypt : nil
         }
+        if securityPolicy == .appleAccount {
+            return preferredAppleAccountType(from: types)
+        }
 
         if let forced = ProcessInfo.processInfo.environment["ROOTSHELL_VNC_SECURITY_TYPE"] {
             let selected: SecurityType? = {
@@ -309,12 +312,10 @@ public struct ConnectionStateMachine: Sendable {
         case .requireEncryption:
             // Handled before diagnostic overrides above.
             return types.contains(.vencrypt) ? .vencrypt : nil
+        case .appleAccount:
+            return preferredAppleAccountType(from: types)
         case .automatic:
-            if negotiatedVersion?.isApple == true, hasUsername {
-                if types.contains(.macAuthentication) { return .macAuthentication }
-                if types.contains(.apple30) { return .apple30 }
-                if types.contains(.appleSRP) { return .appleSRP }
-            }
+            if let type = preferredAppleAccountType(from: types) { return type }
             // TigerVNC commonly offers anonymous TLSVnc alongside VncAuth.
             // NIOSSL cannot negotiate anonymous cipher suites, so take the
             // interoperable choice when both outer types are present. X509-
@@ -326,9 +327,14 @@ public struct ConnectionStateMachine: Sendable {
         }
     }
 
+    private func preferredAppleAccountType(from types: [SecurityType]) -> SecurityType? {
+        guard negotiatedVersion?.isApple == true, hasUsername else { return nil }
+        return [SecurityType.macAuthentication, .apple30, .appleSRP].first(where: types.contains)
+    }
+
     /// Automatic selection skipped Apple types only because no username was set.
     private func requiresUsername(_ types: [SecurityType]) -> Bool {
-        securityPolicy == .automatic
+        (securityPolicy == .automatic || securityPolicy == .appleAccount)
             && negotiatedVersion?.isApple == true
             && !hasUsername
             && types.contains { [.apple30, .macAuthentication, .appleSRP].contains($0) }
@@ -341,6 +347,8 @@ public struct ConnectionStateMachine: Sendable {
         switch securityPolicy {
         case .requireEncryption:
             return type == .vencrypt
+        case .appleAccount:
+            return preferredAppleAccountType(from: [type]) != nil
         case .none:
             return type == .none
         case .vncAuthentication:

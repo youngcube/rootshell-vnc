@@ -90,6 +90,26 @@ final class TCPConnectionRetryTests: XCTestCase {
             "fe80::1%lo0")
     }
 
+    func testLocalEndpointUsesItsOwnAddressAndSkipsProxy() async throws {
+        let port = try XCTUnwrap(reserveClosedPort())
+        let listener = try XCTUnwrap(LoopbackListener(port: port))
+        defer { listener.close() }
+
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)))
+        let connection = TCPConnection(
+            host: "A Bonjour service", port: 5900,
+            maxDialAttempts: 1, dialRetryBackoffNanos: 0, connectTimeoutSeconds: 2,
+            localEndpoint: endpoint,
+            socksProxyResolver: { _, _ in
+                XCTFail("Local endpoints must bypass the system proxy")
+                return nil
+            })
+        try await connection.connect()
+        let remoteHost = await connection.remoteEndpointHost()
+        XCTAssertEqual(remoteHost, "127.0.0.1")
+        await connection.close()
+    }
+
     func testConnectFailsAfterExhaustingRetries() async throws {
         guard let port = reserveClosedPort() else {
             XCTFail("failed to reserve a port")
