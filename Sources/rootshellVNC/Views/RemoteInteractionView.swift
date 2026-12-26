@@ -160,7 +160,6 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
     var markedTextStyle: [NSAttributedString.Key: Any]?
     lazy var tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
     // The remote text is not readable, so nothing here may rewrite it.
-    // Stored, not computed, so UIKit reads them during keyboard setup.
     var autocorrectionType: UITextAutocorrectionType = .no
     var autocapitalizationType: UITextAutocapitalizationType = .none
     var spellCheckingType: UITextSpellCheckingType = .no
@@ -168,8 +167,20 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
     var smartDashesType: UITextSmartDashesType = .no
     var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
     var inlinePredictionType: UITextInlinePredictionType = .no
-    var mathExpressionCompletionType: UITextMathExpressionCompletionType = .no
-    var writingToolsBehavior: UIWritingToolsBehavior = .none
+    private var mathExpressionCompletionRawValue: Int?
+    private var writingToolsBehaviorRawValue: Int?
+
+    @available(iOS 18.0, *)
+    var mathExpressionCompletionType: UITextMathExpressionCompletionType {
+        get { mathExpressionCompletionRawValue.flatMap(UITextMathExpressionCompletionType.init(rawValue:)) ?? .no }
+        set { mathExpressionCompletionRawValue = newValue.rawValue }
+    }
+
+    @available(iOS 18.0, *)
+    var writingToolsBehavior: UIWritingToolsBehavior {
+        get { writingToolsBehaviorRawValue.flatMap(UIWritingToolsBehavior.init(rawValue:)) ?? .none }
+        set { writingToolsBehaviorRawValue = newValue.rawValue }
+    }
     #endif
     private var requestPasswordSend: () -> Void
     private var requestDictation: () -> Void
@@ -399,7 +410,14 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
         action: #selector(handleHover(_:)))
     private lazy var pointerInteraction = UIPointerInteraction(delegate: self)
     #if !targetEnvironment(macCatalyst) && !os(visionOS)
-    private lazy var pencilInteraction = UIPencilInteraction(delegate: self)
+    private lazy var pencilInteraction: UIPencilInteraction = {
+        if #available(iOS 17.5, *) {
+            return UIPencilInteraction(delegate: self)
+        }
+        let interaction = UIPencilInteraction()
+        interaction.delegate = self
+        return interaction
+    }()
     #endif
     #if targetEnvironment(macCatalyst)
     private lazy var secondaryClickInteraction = UIContextMenuInteraction(delegate: self)
@@ -431,9 +449,12 @@ final class RemoteInputUIView: UIView, UIKeyInput, UIGestureRecognizerDelegate,
     /// Prepared at touch-down so the taptic engine is already spun up when a
     /// hold turns into a drag; the confirmation is useless if it lands after
     /// the drag has visibly started.
-    private lazy var dragEngageFeedback = UIImpactFeedbackGenerator(
-        style: .light,
-        view: self)
+    private lazy var dragEngageFeedback: UIImpactFeedbackGenerator = {
+        if #available(iOS 17.5, macCatalyst 17.5, *) {
+            return UIImpactFeedbackGenerator(style: .light, view: self)
+        }
+        return UIImpactFeedbackGenerator(style: .light)
+    }()
     #endif
 
     override var keyCommands: [UIKeyCommand]? {
@@ -5212,13 +5233,22 @@ extension RemoteInputUIView: UIContextMenuInteractionDelegate {
 extension RemoteInputUIView: UIPencilInteractionDelegate {
     private static let pencilBarrelTapRecency: CFTimeInterval = 5
 
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        handlePencilBarrelTap(hoverLocation: nil)
+    }
+
+    @available(iOS 17.5, *)
     func pencilInteraction(
         _ interaction: UIPencilInteraction,
         didReceiveTap tap: UIPencilInteraction.Tap
     ) {
+        handlePencilBarrelTap(hoverLocation: tap.hoverPose?.location)
+    }
+
+    private func handlePencilBarrelTap(hoverLocation: CGPoint?) {
         guard UIPencilInteraction.preferredTapAction != .ignore,
               !pointerDragActive else { return }
-        if let hoverLocation = tap.hoverPose?.location {
+        if let hoverLocation {
             // Hover-capable hardware reports the pencil's position in this
             // view's coordinates; outside our bounds means another pane owns
             // the tap.

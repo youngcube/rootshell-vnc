@@ -89,7 +89,7 @@ the viewer.
 ## Requirements
 
 - Swift 6
-- iOS 18 or later for the package
+- iOS 17 or later for the package
 - macOS 15 or later for the package
 
 The standalone viewer currently has an iOS and iPadOS 26.2 deployment target

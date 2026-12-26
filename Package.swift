@@ -29,7 +29,7 @@ let package = Package(
     name: "rootshellVNC",
     defaultLocalization: "en",
     platforms: [
-        .iOS(.v18),
+        .iOS(.v17),
         .macOS(.v15),
         .visionOS("26.0"),
     ],
